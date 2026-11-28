@@ -33,6 +33,8 @@ type System struct {
 	Disks    []Disk
 	Services []Service
 	Sensors  []Sensor
+	Procs    []Proc      // the busiest processes, in Glances' own order
+	Boxes    []Container // containers (Glances)
 
 	// More detail, where the source has it (0 or "" = unknown).
 	MemUsed, MemTotal float64 // bytes
@@ -47,6 +49,20 @@ type System struct {
 	History           []float64     // CPU %, oldest first, from the source
 	HistSpan          time.Duration // the time History covers
 	Stale             time.Time     // set when showing the last good reading after a failed refresh
+	LastUp            time.Time     // a machine that is down: when MiniRack last saw it up (zero: not this session)
+}
+
+// Proc is a running process and its share of the CPU and memory.
+type Proc struct {
+	Name     string
+	CPU, Mem float64 // percent
+}
+
+// Container is a container on the machine: its status ("running",
+// "exited", ...), CPU % and memory in bytes.
+type Container struct {
+	Name, Status string
+	CPU, Mem     float64
 }
 
 // Disk is one file system and how full it is.
@@ -263,6 +279,33 @@ func (g *glances) Fetch() []System {
 			}
 		}
 	}
+	// Glances' own sort: by CPU, or by memory when that runs short.
+	var procs []struct {
+		Name string  `json:"name"`
+		CPU  float64 `json:"cpu_percent"`
+		Mem  float64 `json:"memory_percent"`
+	}
+	if g.get("/processlist/top/5", &procs) == nil {
+		for _, p := range procs {
+			if p.Name != "" {
+				s.Procs = append(s.Procs, Proc{p.Name, p.CPU, p.Mem})
+			}
+		}
+	}
+	var boxes []struct {
+		Name   string  `json:"name"`
+		Status string  `json:"status"`
+		CPU    float64 `json:"cpu_percent"`
+		Mem    float64 `json:"memory_usage"`
+	}
+	if g.get("/containers", &boxes) == nil { // API 4 only
+		for _, b := range boxes {
+			if b.Name != "" {
+				s.Boxes = append(s.Boxes, Container{b.Name, b.Status, b.CPU, b.Mem})
+			}
+		}
+		sort.SliceStable(s.Boxes, func(i, j int) bool { return s.Boxes[i].Name < s.Boxes[j].Name })
+	}
 	var sensors []struct {
 		Label string  `json:"label"`
 		Value float64 `json:"value"`
@@ -435,7 +478,7 @@ func (b *beszel) Fetch() []System {
 	for _, it := range r.Items {
 		s := System{Name: it.Name, Source: "beszel", Up: it.Status == "up"}
 		if !s.Up {
-			s.Err = "Beszel: " + it.Status
+			s.Err = beszelStatus(it.Status)
 			out = append(out, s)
 			continue
 		}
@@ -487,6 +530,19 @@ func (b *beszel) Fetch() []System {
 	return out
 }
 
+// beszelStatus says why the hub shows a machine as not up.
+func beszelStatus(st string) string {
+	switch st {
+	case "down":
+		return "The hub reports this machine as down."
+	case "paused":
+		return "Paused in Beszel."
+	case "pending":
+		return "The hub is waiting for its first report."
+	}
+	return "Beszel: " + st
+}
+
 // statsPages caps how many pages of stats readStats reads: 20 pages of
 // 1000 records is an hour of every system for a hub with over 300 of them,
 // and keeps the work bounded on the Miyoo with a bigger hub.
@@ -498,6 +554,10 @@ const statsPages = 20
 // cuts the hour short, what is lost is the oldest part of the chart, never
 // the latest reading.
 func (b *beszel) readStats(base string) {
+	// A failed read waits its minute too: a hub that times out or refuses
+	// the stats would otherwise hold up every refresh, and log in again on
+	// each one when it refuses.
+	b.statsAt = time.Now()
 	since := time.Now().UTC().Add(-61 * time.Minute).Format("2006-01-02 15:04:05.000Z")
 	type point struct {
 		at  string // PocketBase's dates sort as text
@@ -540,7 +600,6 @@ func (b *beszel) readStats(base string) {
 			break
 		}
 	}
-	b.statsAt = time.Now()
 	b.hist, b.latest = map[string][]float64{}, latest
 	for sys, ps := range points {
 		sort.SliceStable(ps, func(i, j int) bool { return ps[i].at < ps[j].at }) // the chart runs oldest first

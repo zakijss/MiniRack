@@ -255,3 +255,73 @@ func TestBeszelLoginRenewed(t *testing.T) {
 		t.Errorf("%d logins after an hour, want 2", n)
 	}
 }
+
+// A hub that refuses the stats is asked for them once a minute, not on
+// every refresh, and isn't logged in to again each time.
+func TestBeszelStatsFailureWaits(t *testing.T) {
+	var logins, stats atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/collections/users/auth-with-password":
+			logins.Add(1)
+			w.Write([]byte(`{"token": "T"}`))
+		case "/api/collections/systems/records":
+			w.Write([]byte(`{"items": [{"id": "a", "name": "box", "status": "up"}]}`))
+		case "/api/collections/system_stats/records":
+			stats.Add(1)
+			http.Error(w, "forbidden", http.StatusForbidden)
+		}
+	}))
+	defer srv.Close()
+	client = srv.Client()
+	b := &beszel{c: SourceConf{URL: srv.URL, User: "u"}, password: "p"}
+	for range 3 {
+		if s := b.Fetch(); len(s) != 1 || !s[0].Up {
+			t.Fatalf("refresh: %+v", s)
+		}
+	}
+	if n := stats.Load(); n != 2 { // the first try, and once more after the new login
+		t.Errorf("stats asked %d times in three refreshes, want 2", n)
+	}
+	if n := logins.Load(); n != 2 {
+		t.Errorf("%d logins in three refreshes, want 2", n)
+	}
+}
+
+// Glances' busiest processes and its containers reach the machine's page;
+// a Glances without the containers API still shows the processes.
+func TestGlancesProcsAndContainers(t *testing.T) {
+	for _, containers := range []bool{true, false} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/4/quicklook":
+				w.Write([]byte(`{"cpu": 50}`))
+			case "/api/4/processlist/top/5":
+				w.Write([]byte(`[{"name": "jellyfin", "cpu_percent": 182.5, "memory_percent": 9.6, "pid": 1},
+					{"name": null, "cpu_percent": 1}, {"name": "sshd", "cpu_percent": null, "memory_percent": 0.1}]`))
+			case "/api/4/containers":
+				if !containers {
+					http.NotFound(w, r)
+					return
+				}
+				w.Write([]byte(`[{"name": "web", "status": "running", "cpu_percent": 3, "memory_usage": 1048576},
+					{"name": "db", "status": "exited", "cpu_percent": null, "memory_usage": null}]`))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		client = srv.Client()
+		s := (&glances{c: SourceConf{URL: srv.URL}}).Fetch()[0]
+		srv.Close()
+		if len(s.Procs) != 2 || s.Procs[0] != (Proc{"jellyfin", 182.5, 9.6}) || s.Procs[1].Name != "sshd" {
+			t.Errorf("processes: %+v", s.Procs)
+		}
+		want := []Container{{"db", "exited", 0, 0}, {"web", "running", 3, 1 << 20}}
+		if !containers {
+			want = nil
+		}
+		if fmt.Sprint(s.Boxes) != fmt.Sprint(want) {
+			t.Errorf("containers (API %v): %+v, want %+v", containers, s.Boxes, want)
+		}
+	}
+}

@@ -6,6 +6,24 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A Glances machine's page lists its five busiest processes, with their CPU and memory, and its containers with their status, CPU and memory.
+- A machine that goes down while MiniRack is open says how long ago it was last up, on its card and on its page.
+
+### Changed
+
+- A big Beszel hub's overview shows the row number ("7 / 30") instead of page dots that ran off the screen.
+- A machine's page shows L1/R1 only when there is another machine, and names it Servers, so the footer fits with Scroll.
+- Sizes of 100 or more drop the decimal ("170 GB / 236 GB"), and a disk's size no longer runs into its percentage.
+- A machine the Beszel hub shows as down, paused or pending says so in a sentence.
+- A long error on a machine's page is cut with an ellipsis above the footer.
+- MiniDeck 1.3.1, with Mozilla's root certificates as of 23 November 2026.
+
+### Fixed
+
+- A Beszel hub that times out or refuses the per-minute stats is asked for them once a minute, not on every refresh. Before, each refresh waited for it and logged in again.
+
 ## [1.2.0] - 2026-11-19
 
 ### Added

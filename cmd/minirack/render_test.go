@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,7 +71,7 @@ func TestScreens(t *testing.T) {
 		t.Fatal(err)
 	}
 	scroll := 0
-	drawDetail(s, systems[0], []float64{5, 9, 12, 7, 30, 22, 8, 6}, time.Hour, &scroll, false)
+	drawDetail(s, systems[0], []float64{5, 9, 12, 7, 30, 22, 8, 6}, time.Hour, &scroll, false, true)
 	s.Present()
 	s.Close()
 
@@ -101,6 +102,59 @@ func TestScreens(t *testing.T) {
 	}
 	shown, hidden := arrange(systems, Settings{Sort: "cpu", HideDown: true})
 	drawOverview(s, shown, 0, time.Now(), false, hidden, true)
+	s.Present()
+	s.Close()
+
+	// A Glances machine with everything: processes first, then containers
+	// further down.
+	rich := System{Name: "homeserver", Source: "glances", Up: true, CPU: 64, Mem: 71, Disk: 72,
+		Load: []float64{3.1, 2.2, 1.9}, Temp: 81, Uptime: "12d 3h", Cores: 4, Threads: 8, CPUModel: "Intel N100",
+		MemUsed: 11.4 * gib, MemTotal: 16 * gib, Swap: 4, NetRx: 2.5 * mib, NetTx: 310 * 1024,
+		Procs: []Proc{{"jellyfin", 182, 9.6}, {"postgres: checkpointer process", 22, 3.1}, {"glances", 4, 0.8}},
+		Boxes: []Container{{"immich-server", "running", 12, 812 * mib}, {"nextcloud-cron-with-a-long-name", "exited", 0, 0},
+			{"paperless", "paused", 0, 0}},
+		Disks: []Disk{{"/", 72, 170 * gib, 236 * gib}, {"/mnt/tank", 41, 3.2 * 1024 * gib, 7.8 * 1024 * gib}}}
+	for name, sc := range map[string]int{"minirack-detail-full.png": 0, "minirack-detail-scrolled.png": 12, "minirack-detail-end.png": 99} {
+		t.Setenv("MINIDECK_UI_PNG", filepath.Join(dir, name))
+		if s, err = ui.Open(); err != nil {
+			t.Fatal(err)
+		}
+		scroll := sc
+		drawDetail(s, rich, []float64{40, 52, 61, 58, 70, 64}, 5*time.Minute, &scroll, false, true)
+		s.Present()
+		s.Close()
+	}
+
+	// A machine that went down while MiniRack watched, alone on its page
+	// (no L1/R1), and on its card.
+	gone := System{Name: "laptop", Source: "beszel", Err: beszelStatus("down"), LastUp: time.Now().Add(-75 * time.Minute)}
+	t.Setenv("MINIDECK_UI_PNG", filepath.Join(dir, "minirack-detail-down.png"))
+	if s, err = ui.Open(); err != nil {
+		t.Fatal(err)
+	}
+	drawDetail(s, gone, nil, 0, &scroll, false, false)
+	s.Present()
+	s.Close()
+	t.Setenv("MINIDECK_UI_PNG", filepath.Join(dir, "minirack-overview-down.png"))
+	if s, err = ui.Open(); err != nil {
+		t.Fatal(err)
+	}
+	unreachable := System{Name: "nas", Source: "glances", Fail: true, LastUp: time.Now().Add(-12 * time.Minute),
+		Err: "Couldn't connect: no route to the server. Check that it is on and on the network, then try again in a minute."}
+	drawOverview(s, []System{systems[0], gone, unreachable, systems[4]}, 1, time.Now(), false, 0, false)
+	s.Present()
+	s.Close()
+
+	// A big Beszel hub: more rows than page dots fit.
+	var many []System
+	for i := range 60 {
+		many = append(many, System{Name: fmt.Sprintf("node-%02d", i), Source: "beszel", Up: true, CPU: float64(i), Mem: 30, Disk: 40, Uptime: "3d 2h"})
+	}
+	t.Setenv("MINIDECK_UI_PNG", filepath.Join(dir, "minirack-overview-many.png"))
+	if s, err = ui.Open(); err != nil {
+		t.Fatal(err)
+	}
+	drawOverview(s, many, 13, time.Now(), false, 0, false)
 	s.Present()
 	s.Close()
 

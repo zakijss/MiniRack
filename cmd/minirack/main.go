@@ -57,24 +57,35 @@ type state struct {
 // source without a history of its own. It outlives the overview, so a
 // visit to Settings doesn't empty the charts. The chart's span is counted
 // in samples, so a new refresh interval, or a gap of more than a few
-// refreshes, starts it afresh.
+// refreshes, starts it afresh. It also keeps when each machine was last
+// seen up, so one that goes down says how long ago that was.
 type cpuHistory struct {
-	mu    sync.Mutex
-	every int // the refresh interval, seconds
-	at    time.Time
-	m     map[string][]float64
+	mu     sync.Mutex
+	every  int // the refresh interval, seconds
+	at     time.Time
+	m      map[string][]float64
+	lastUp map[string]time.Time
 }
 
+// add records a refresh and sets LastUp on the machines in it that are
+// down.
 func (h *cpuHistory) add(all []System, every int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.m == nil || every != h.every || time.Since(h.at) > 3*time.Duration(every)*time.Second+15*time.Second {
 		h.m, h.every = map[string][]float64{}, every
 	}
+	if h.lastUp == nil {
+		h.lastUp = map[string]time.Time{}
+	}
 	h.at = time.Now()
-	for _, x := range all {
+	for i, x := range all {
+		k := machineKey(x)
+		if !x.Up {
+			all[i].LastUp = h.lastUp[k]
+		}
 		if x.Up && x.Stale.IsZero() {
-			k := machineKey(x)
+			h.lastUp[k] = h.at
 			v := append(h.m[k], x.CPU)
 			if len(v) > 60 {
 				v = v[len(v)-60:]
@@ -227,10 +238,10 @@ func dashboard(scr *ui.Screen, input <-chan ui.Event, cfg Settings, sec map[stri
 			}
 			all = append(all, r...)
 		}
+		hist.add(all, cfg.RefreshSeconds)
 		shown, hidden := arrange(all, cfg)
 		st.systems, st.hidden, st.updated, st.busy = shown, hidden, time.Now(), false
 		st.mu.Unlock()
-		hist.add(all, cfg.RefreshSeconds)
 		poke()
 	}
 	stop := make(chan struct{})
@@ -275,7 +286,7 @@ func dashboard(scr *ui.Screen, input <-chan ui.Event, cfg Settings, sec map[stri
 		}
 		if !skipDraw {
 			if detail && len(systems) > 0 {
-				drawDetail(scr, systems[sel], chartHist, span, &scroll, cfg.fahrenheit())
+				drawDetail(scr, systems[sel], chartHist, span, &scroll, cfg.fahrenheit(), len(systems) > 1)
 			} else {
 				detail = false
 				drawOverview(scr, systems, sel, updated, busy, hidden, cfg.fahrenheit())
@@ -410,6 +421,9 @@ func ago(t time.Time) string {
 	return "updated " + d.String() + " ago"
 }
 
+// maxDots is the most rows of cards the overview shows as dots.
+const maxDots = 24
+
 const (
 	cardW = 294
 	cardH = 164
@@ -461,15 +475,19 @@ func drawOverview(s *ui.Screen, systems []System, sel int, updated time.Time, bu
 		y := top + row*(cardH+gapY)
 		drawCard(s, image.Rect(x, y, x+cardW, y+cardH), systems[i], i == sel, f)
 	}
-	if rows := (len(systems) + 1) / 2; rows > 2 {
-		// page dots
+	switch rows := (len(systems) + 1) / 2; {
+	case rows > maxDots: // a big hub: the dots would run off the screen
+		s.TextCenter(ui.W/2, ui.H-64, fmt.Sprintf("%d / %d", sel/2+1, rows), ui.Caps, ui.Muted)
+	case rows > 2:
+		// page dots, centred on even pixels
 		cy := float64(ui.H - 56)
+		x0 := (ui.W/2 - (rows-1)*7) &^ 1
 		for r := 0; r < rows; r++ {
 			c := ui.Line
 			if r == sel/2 {
 				c = ui.Muted
 			}
-			s.Circle(float64(ui.W/2-(rows-1)*7+r*14), cy, 3, c)
+			s.Circle(float64(x0+r*14), cy, 3, c)
 		}
 	}
 }
@@ -632,8 +650,12 @@ func drawCard(s *ui.Screen, r image.Rectangle, x System, selected, f bool) {
 		tag(s, r.Max.X-cardPadR, r.Min.Y+14, label, lc)
 	}
 	if !x.Up {
-		y := r.Min.Y + 56
-		for _, line := range clampLines(ui.Wrap(ui.Small, x.Err, r.Dx()-36), 4, func(l string) bool {
+		y, n := r.Min.Y+56, 4
+		if !x.LastUp.IsZero() {
+			n = 3 // room for when it was last up
+			s.Text(r.Min.X+18, r.Max.Y-26, strings.ToUpper(lastUp(x.LastUp)), ui.Caps, ui.Muted)
+		}
+		for _, line := range clampLines(ui.Wrap(ui.Small, x.Err, r.Dx()-36), n, func(l string) bool {
 			return ui.Measure(ui.Small, l) <= r.Dx()-36
 		}) {
 			s.Text(r.Min.X+18, y, line, ui.Small, ui.Muted)
@@ -656,12 +678,30 @@ func drawCard(s *ui.Screen, r image.Rectangle, x System, selected, f bool) {
 	s.Text(r.Min.X+18, r.Max.Y-26, cardStats(x, f), ui.Caps, statsColor(x))
 }
 
+// lastUp says how long ago a machine that is down was last seen up:
+// "Last up 12 min ago".
+func lastUp(t time.Time) string {
+	d := time.Since(t)
+	switch {
+	case d < time.Minute:
+		return "Last up under a minute ago"
+	case d < time.Hour:
+		return fmt.Sprintf("Last up %d min ago", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("Last up %d h %d min ago", int(d.Hours()), int(d.Minutes())%60)
+	}
+	return fmt.Sprintf("Last up %d days ago", int(d.Hours())/24)
+}
+
 func human(b float64) string {
 	units := []string{"B", "KB", "MB", "GB", "TB", "PB"}
 	i := 0
 	for b >= 1024 && i < len(units)-1 {
 		b /= 1024
 		i++
+	}
+	if b >= 100 { // "170 GB": a tenth adds nothing and costs the room
+		return fmt.Sprintf("%.0f %s", b, units[i])
 	}
 	return fmt.Sprintf("%.1f %s", b, units[i])
 }
@@ -749,8 +789,9 @@ type row struct {
 
 const rowH = 30
 
-// drawDetail draws one machine's page; f shows temperatures in °F.
-func drawDetail(s *ui.Screen, x System, hist []float64, span time.Duration, scroll *int, f bool) {
+// drawDetail draws one machine's page; f shows temperatures in °F, and
+// others is set when L1 and R1 have other machines to go to.
+func drawDetail(s *ui.Screen, x System, hist []float64, span time.Duration, scroll *int, f, others bool) {
 	s.Background()
 	// "Beszel · Intel N100 · 4 cores"
 	sub := []string{typeLabel(x.Source)}
@@ -779,11 +820,18 @@ func drawDetail(s *ui.Screen, x System, hist []float64, span time.Duration, scro
 		s.Circle(m+12, float64(top+22), 7, ui.Bad)
 		s.Text(m+28, top+6, label, ui.Title, ui.Bad)
 		y := top + 54
-		for _, line := range ui.Wrap(ui.Body, x.Err, ui.W-2*m-8) {
-			s.Text(m+4, y, line, ui.Body, ui.Muted)
-			y += ui.LineHeight(ui.Body)
+		msg := x.Err
+		if !x.LastUp.IsZero() {
+			msg += " " + lastUp(x.LastUp) + "."
 		}
-		s.Footer(ui.Hint{Button: "L1/R1", Label: "Other servers"}, ui.Hint{Button: "X", Label: "Refresh"}, ui.Hint{Button: "B", Label: "Back"})
+		lh := ui.LineHeight(ui.Body)
+		for _, line := range clampLines(ui.Wrap(ui.Body, msg, ui.W-2*m-8), (ui.H-58-y)/lh, func(l string) bool {
+			return ui.Measure(ui.Body, l) <= ui.W-2*m-8
+		}) {
+			s.Text(m+4, y, line, ui.Body, ui.Muted)
+			y += lh
+		}
+		s.Footer(detailHints(others, false)...)
 		return
 	}
 
@@ -826,10 +874,16 @@ func drawDetail(s *ui.Screen, x System, hist []float64, span time.Duration, scro
 	bar := func(label string, pct float64, value string) {
 		rows = append(rows, row{false, func(y int) {
 			s.Text(lx, y+4, ui.Fit(ui.Small, label, 150), ui.Small, ui.Text)
-			s.Bar(image.Rect(186, y+11, 372, y+19), pct/100, ui.Level(pct))
-			s.TextRight(426, y+4, fmt.Sprintf("%.0f%%", pct), ui.Small, ui.Text)
-			s.TextRight(rx, y+4, value, ui.Small, ui.Muted)
+			s.Bar(image.Rect(186, y+11, 316, y+19), pct/100, ui.Level(pct))
+			s.TextRight(370, y+4, fmt.Sprintf("%.0f%%", pct), ui.Small, ui.Text)
+			s.TextRight(rx, y+4, ui.Fit(ui.Small, value, rx-386), ui.Small, ui.Muted)
 		}})
+	}
+	if len(x.Procs) > 0 {
+		section("TOP PROCESSES")
+		for _, p := range x.Procs {
+			line(p.Name, fmt.Sprintf("CPU %.0f%%    memory %.0f%%", p.CPU, p.Mem))
+		}
 	}
 	if x.MemTotal > 0 || x.Swap > 0 {
 		section("MEMORY")
@@ -876,6 +930,26 @@ func drawDetail(s *ui.Screen, x System, hist []float64, span time.Duration, scro
 			}})
 		}
 	}
+	if len(x.Boxes) > 0 {
+		section("CONTAINERS")
+		for _, b := range x.Boxes {
+			rows = append(rows, row{false, func(y int) {
+				c, value := ui.Bad, b.Status
+				switch b.Status {
+				case "running", "healthy":
+					c, value = ui.Good, fmt.Sprintf("CPU %.0f%%", b.CPU)
+					if b.Mem > 0 {
+						value += "    " + human(b.Mem)
+					}
+				case "paused", "restarting", "created":
+					c = ui.Warn
+				}
+				s.Circle(lx+5, float64(y+14), 5, c)
+				s.Text(lx+18, y+4, ui.Fit(ui.Small, b.Name, 260), ui.Small, ui.Text)
+				s.TextRight(rx, y+4, ui.Fit(ui.Small, value, rx-lx-300), ui.Small, ui.Muted)
+			}})
+		}
+	}
 	if len(x.Sensors) > 1 {
 		section("TEMPERATURES")
 		for _, se := range x.Sensors {
@@ -912,11 +986,21 @@ func drawDetail(s *ui.Screen, x System, hist []float64, span time.Duration, scro
 		pos := listTop + (listBottom-listTop-h)**scroll/max(1, len(rows)-fit)
 		s.RoundRectAlpha(image.Rect(ui.W-8, pos, ui.W-5, pos+h), 2, ui.Text, 0.4)
 	}
-	hints := []ui.Hint{{Button: "L1/R1", Label: "Other servers"}, {Button: "X", Label: "Refresh"}}
-	if len(rows) > fit {
+	s.Footer(detailHints(others, len(rows) > fit)...)
+}
+
+// detailHints is a machine page's footer: L1/R1 only when there is another
+// machine, Up/Down only when the list scrolls.
+func detailHints(others, scrolls bool) []ui.Hint {
+	var hints []ui.Hint
+	if others {
+		hints = append(hints, ui.Hint{Button: "L1/R1", Label: "Servers"})
+	}
+	hints = append(hints, ui.Hint{Button: "X", Label: "Refresh"})
+	if scrolls {
 		hints = append(hints, ui.Hint{Button: "UP/DOWN", Label: "Scroll"})
 	}
-	s.Footer(append(hints, ui.Hint{Button: "B", Label: "Back"})...)
+	return append(hints, ui.Hint{Button: "B", Label: "Back"})
 }
 
 // clampLines keeps the first n lines and, when text was left out, ends the

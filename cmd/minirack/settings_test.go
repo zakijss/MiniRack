@@ -242,3 +242,40 @@ func TestCPUHistory(t *testing.T) {
 		t.Errorf("after an hour away: %v", got)
 	}
 }
+
+// A machine that goes down says when it was last up; one never seen up
+// this session says nothing, and a refresh that only repeats an old
+// reading doesn't count as seeing it up.
+func TestLastUp(t *testing.T) {
+	h := &cpuHistory{}
+	box := System{Name: "box", Source: "glances", Up: true}
+	h.add([]System{box}, 5)
+	seen := h.lastUp[machineKey(box)]
+	stale := box
+	stale.Stale = time.Now()
+	h.add([]System{stale}, 5)
+	if h.lastUp[machineKey(box)] != seen {
+		t.Error("a stale reading moved the last time seen up")
+	}
+	all := []System{{Name: "box", Source: "glances"}, {Name: "other", Source: "glances"}}
+	h.add(all, 5)
+	if !all[0].LastUp.Equal(seen) {
+		t.Errorf("down machine: last up %v, want %v", all[0].LastUp, seen)
+	}
+	if !all[1].LastUp.IsZero() {
+		t.Errorf("never seen up: last up %v", all[1].LastUp)
+	}
+	for _, c := range []struct {
+		ago  time.Duration
+		want string
+	}{
+		{20 * time.Second, "Last up under a minute ago"},
+		{12*time.Minute + 5*time.Second, "Last up 12 min ago"},
+		{75*time.Minute + 5*time.Second, "Last up 1 h 15 min ago"},
+		{50 * time.Hour, "Last up 2 days ago"},
+	} {
+		if got := lastUp(time.Now().Add(-c.ago)); got != c.want {
+			t.Errorf("%v ago: %q, want %q", c.ago, got, c.want)
+		}
+	}
+}
