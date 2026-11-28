@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-11-28
+
 ### Added
 
 - A Glances machine's page lists its five busiest processes, with their CPU and memory, and its containers with their status, CPU and memory.
@@ -83,7 +85,8 @@ All notable changes are listed here. The format follows
 
 - The first release: Glances, Beszel and Vantage sources, server cards and a detail page per machine, and settings for °C or °F, sorting the machines and hiding the ones that are down.
 
-[Unreleased]: https://github.com/zakijss/MiniRack/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/zakijss/MiniRack/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/zakijss/MiniRack/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/zakijss/MiniRack/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/zakijss/MiniRack/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/zakijss/MiniRack/compare/v1.0.3...v1.1.0
