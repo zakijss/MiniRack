@@ -210,6 +210,7 @@ const (
 	actAdd action = iota
 	actAppearance
 	actUsage
+	actAbout
 	actDone
 )
 
@@ -250,6 +251,8 @@ func settingsItems(cfg Settings) []ui.Item {
 	}
 	appearance := ui.AppearanceItem()
 	appearance.Value = actAppearance
+	about := ui.AboutItem(appName)
+	about.Value = actAbout
 	usage := ui.AnalyticsItem(appName)
 	usage.Value = actUsage
 	return append(items,
@@ -258,7 +261,7 @@ func settingsItems(cfg Settings) []ui.Item {
 		ui.Item{Label: "Temperature", Detail: temp, Value: setTemp},
 		ui.Item{Label: "Sort machines", Detail: sortLabel(cfg.Sort), Value: setSort},
 		ui.Item{Label: "Down machines", Detail: down, Value: setDown},
-		appearance, usage,
+		about, appearance, usage,
 		ui.Item{Label: "Done", Value: actDone})
 }
 
@@ -431,6 +434,8 @@ func manageSources(scr *ui.Screen, input <-chan ui.Event, dir string, cfg *Setti
 					editSource(scr, input, dir, cfg, sec, -1)
 				case actAppearance:
 					scr.Appearance(input)
+				case actAbout:
+					scr.About(input, appName)
 				case actUsage:
 					scr.Analytics(input, appName)
 				case actDone:

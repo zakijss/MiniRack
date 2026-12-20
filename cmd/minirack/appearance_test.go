@@ -58,8 +58,8 @@ func TestSettingsOpenAppearance(t *testing.T) {
 	start := ui.CurrentAppearance()
 	cfg := Settings{RefreshSeconds: 5}
 	// no sources: Add, Refresh every, Temperature, Sort machines, Down
-	// machines, Appearance, Done
-	manageSources(scr, presses(ui.Down, ui.Down, ui.Down, ui.Down, ui.Down, ui.A, ui.Right, ui.B, ui.B), t.TempDir(), &cfg, map[string]string{})
+	// machines, About, Appearance, Usage data, Done
+	manageSources(scr, presses(ui.Down, ui.Down, ui.Down, ui.Down, ui.Down, ui.Down, ui.A, ui.Right, ui.B, ui.B), t.TempDir(), &cfg, map[string]string{})
 	wantLookChanged(t, start, path)
 }
 
