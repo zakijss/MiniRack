@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/image/font"
 
+	"github.com/zakijss/minideck/analytics"
 	"github.com/zakijss/minideck/appdir"
 	"github.com/zakijss/minideck/secrets"
 	"github.com/zakijss/minideck/tnet"
@@ -130,6 +131,9 @@ func loadSettings(dir string) (Settings, error) {
 	return s, nil
 }
 
+// appName is the app's name in usage data (see minideck/analytics).
+const appName = "MiniRack"
+
 func main() {
 	version.Flag("minirack")
 	version.Note("minirack")
@@ -138,6 +142,8 @@ func main() {
 		log.Fatal(err)
 	}
 	defer scr.Close()
+	analytics.Start(appName)
+	defer analytics.Close()
 	input := ui.Input()
 	client = tnet.Client(8 * time.Second)
 
@@ -152,6 +158,7 @@ func main() {
 		log.Printf("secrets: %v", err)
 	}
 	selKey := "" // the selected machine, kept while Settings is open
+	scr.AskAnalytics(input, appName)
 	hist := &cpuHistory{}
 	for {
 		cfg, err := loadSettings(dir)
@@ -177,6 +184,7 @@ func main() {
 // settings with Y (true). selKey is the selected machine, which it keeps
 // up to date; hist gathers the CPU charts.
 func dashboard(scr *ui.Screen, input <-chan ui.Event, cfg Settings, sec map[string]string, selKey *string, hist *cpuHistory) bool {
+	analytics.Screen("Dashboard")
 	var fetchers []fetcher
 	for _, c := range cfg.Sources {
 		switch c.Type {

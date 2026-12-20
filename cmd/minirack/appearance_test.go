@@ -48,8 +48,8 @@ func wantLookChanged(t *testing.T, start ui.Appearance, path string) {
 
 func TestSettingsHaveAppearance(t *testing.T) {
 	items := settingsItems(Settings{Sources: []SourceConf{{Type: "glances", URL: "http://a:61208"}}, RefreshSeconds: 5})
-	if n := len(items); n < 2 || items[n-2].Label != "Appearance" || items[n-1].Label != "Done" {
-		t.Fatalf("settings end with %+v", items[len(items)-2:])
+	if n := len(items); n < 3 || items[n-3].Label != "Appearance" || items[n-2].Label != "Usage data" || items[n-1].Label != "Done" {
+		t.Fatalf("settings end with %+v", items[max(0, n-3):])
 	}
 }
 

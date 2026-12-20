@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/zakijss/minideck/analytics"
 	"github.com/zakijss/minideck/atomicfile"
 	"github.com/zakijss/minideck/secrets"
 	"github.com/zakijss/minideck/tnet"
@@ -208,6 +209,7 @@ type action int
 const (
 	actAdd action = iota
 	actAppearance
+	actUsage
 	actDone
 )
 
@@ -248,13 +250,15 @@ func settingsItems(cfg Settings) []ui.Item {
 	}
 	appearance := ui.AppearanceItem()
 	appearance.Value = actAppearance
+	usage := ui.AnalyticsItem(appName)
+	usage.Value = actUsage
 	return append(items,
 		ui.Item{Label: "+ Add a source", Value: actAdd},
 		ui.Item{Label: "Refresh every", Detail: fmt.Sprintf("%d s", cfg.RefreshSeconds), Value: setRefresh},
 		ui.Item{Label: "Temperature", Detail: temp, Value: setTemp},
 		ui.Item{Label: "Sort machines", Detail: sortLabel(cfg.Sort), Value: setSort},
 		ui.Item{Label: "Down machines", Detail: down, Value: setDown},
-		appearance,
+		appearance, usage,
 		ui.Item{Label: "Done", Value: actDone})
 }
 
@@ -378,6 +382,7 @@ func degrees(c float64, f bool, sep string) string {
 // settings and Appearance. A opens a row; on a setting, A and right step
 // it forward and left steps it back.
 func manageSources(scr *ui.Screen, input <-chan ui.Event, dir string, cfg *Settings, sec map[string]string) {
+	analytics.Screen("Settings")
 	l := ui.List{}
 	for {
 		l.Items = settingsItems(*cfg)
@@ -426,6 +431,8 @@ func manageSources(scr *ui.Screen, input <-chan ui.Event, dir string, cfg *Setti
 					editSource(scr, input, dir, cfg, sec, -1)
 				case actAppearance:
 					scr.Appearance(input)
+				case actUsage:
+					scr.Analytics(input, appName)
 				case actDone:
 					return
 				}

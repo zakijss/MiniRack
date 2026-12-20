@@ -31,6 +31,10 @@ The first start asks for a source: type the address or pick a device from your t
 
 Passwords are kept on the card only encrypted, with the device key.
 
+## Privacy
+
+Usage data is off unless you turn it on: MiniRack asks once on first run, and **Y > Usage data** changes it later. When on, it sends a random install ID (shared by the MiniDeck apps on the card), the app's name and version, the device model and Onion version, and which screens you open and for how long. It never sends your sources, their addresses, logins or anything about your machines. The server takes your country from the request and does not store your IP address. The data passes through Cloudflare on its way to the developer's server.
+
 ## Building
 
 ```sh
