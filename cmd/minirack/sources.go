@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -156,9 +157,10 @@ func (e loginErr) Is(target error) bool { return target == errLogin }
 // ---- Glances (REST API v4, falling back to v3) ----
 
 type glances struct {
-	c   SourceConf
-	api string // "/api/4" or "/api/3"
-	sys *glancesSystem
+	c        SourceConf
+	password string // with c.User, for a Glances run with --password
+	api      string // "/api/4" or "/api/3"
+	sys      *glancesSystem
 }
 
 // glancesSystem is Glances' /system: the host's name and OS.
@@ -174,10 +176,29 @@ type glancesSystem struct {
 var glancesDeadline = 8 * time.Second
 
 func (g *glances) get(ctx context.Context, path string, out any) error {
+	err := g.getAPI(ctx, path, out)
+	if he, ok := err.(*httpErr); ok && he.code == 401 {
+		if g.password == "" {
+			return loginErr("Glances asks for a password. Press Y to add it.")
+		}
+		return loginErr("Glances didn't accept the user and password. Press Y to change them.")
+	}
+	return err
+}
+
+func (g *glances) getAPI(ctx context.Context, path string, out any) error {
 	base := strings.TrimRight(g.c.URL, "/")
+	var hdr map[string]string
+	if g.password != "" { // HTTP basic auth, Glances' --password
+		user := g.c.User
+		if user == "" {
+			user = "glances" // Glances' default
+		}
+		hdr = map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+g.password))}
+	}
 	if g.api == "" {
 		for _, v := range []string{"/api/4", "/api/3"} {
-			if err := getJSONCtx(ctx, "GET", base+v+path, nil, nil, out); err == nil {
+			if err := getJSONCtx(ctx, "GET", base+v+path, nil, hdr, out); err == nil {
 				g.api = v
 				return nil
 			} else if he, ok := err.(*httpErr); !ok || he.code != 404 {
@@ -187,7 +208,7 @@ func (g *glances) get(ctx context.Context, path string, out any) error {
 		//lint:ignore ST1005 shown on screen as a sentence
 		return errors.New("No Glances API at this address. Check that it runs glances -w.")
 	}
-	return getJSONCtx(ctx, "GET", base+g.api+path, nil, nil, out)
+	return getJSONCtx(ctx, "GET", base+g.api+path, nil, hdr, out)
 }
 
 func (g *glances) Fetch() []System {

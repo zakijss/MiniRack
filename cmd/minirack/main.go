@@ -189,7 +189,11 @@ func dashboard(scr *ui.Screen, input <-chan ui.Event, cfg Settings, sec map[stri
 	for _, c := range cfg.Sources {
 		switch c.Type {
 		case "glances":
-			fetchers = append(fetchers, &glances{c: c})
+			g := &glances{c: c}
+			if c.Secret != "" {
+				g.password = sec[c.Secret]
+			}
+			fetchers = append(fetchers, g)
 		case "beszel":
 			key := c.Secret
 			if key == "" {

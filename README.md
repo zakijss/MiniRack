@@ -24,7 +24,7 @@ Needs a Miyoo Mini Plus on Onion OS 4.4, with Wi-Fi, and a server running Glance
 
 ## Using it
 
-The first start asks for a source: type the address or pick a device from your tailnet; **Save** tests the connection first. Use a read-only Beszel user.
+The first start asks for a source: type the address or pick a device from your tailnet; **Save** tests the connection first. Use a read-only Beszel user. For a Glances started with `--password`, fill in its password (and its user, if not `glances`).
 
 - On the overview, **A** opens a machine, **L1**/**R1** move four machines at a time, **X** refreshes and **SELECT** changes the look.
 - On a machine's page, **L1**/**R1** step to the other machines, **Up**/**Down** scroll and **X** refreshes.

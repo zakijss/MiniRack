@@ -207,7 +207,7 @@ func TestNewSecretKey(t *testing.T) {
 		{map[string]string{"beszel-2": ""}, []SourceConf{{Secret: "beszel-1"}, {Secret: "beszel-3"}}, "beszel-4"},
 		{map[string]string{"other": "x"}, []SourceConf{{Secret: "beszel-2"}}, "beszel-1"},
 	} {
-		if got := newSecretKey(c.sec, c.sources); got != c.want {
+		if got := newSecretKey("beszel", c.sec, c.sources); got != c.want {
 			t.Errorf("newSecretKey(%v, %v) = %q, want %q", c.sec, c.sources, got, c.want)
 		}
 	}
@@ -389,5 +389,37 @@ func TestGlancesDiskSkipsFixed(t *testing.T) {
 	s := (&glances{c: SourceConf{URL: srv.URL}}).Fetch()[0]
 	if s.Disk != 42 || len(s.Disks) != 4 {
 		t.Errorf("disk %v from %d disks, want 42 from 4", s.Disk, len(s.Disks))
+	}
+}
+
+// A Glances run with --password is read with HTTP basic auth (user
+// "glances" unless one is set); without the password, or with a wrong
+// one, the card asks for the login.
+func TestGlancesPassword(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u, p, ok := r.BasicAuth(); !ok || u != "glances" || p != "s3cret" {
+			w.Header().Set("WWW-Authenticate", `Basic realm="glances"`)
+			http.Error(w, "", http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path == "/api/4/quicklook" {
+			w.Write([]byte(`{"cpu": 5}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	client = srv.Client()
+	if s := (&glances{c: SourceConf{URL: srv.URL}, password: "s3cret"}).Fetch()[0]; !s.Up {
+		t.Errorf("with the password: %+v", s)
+	}
+	for _, pw := range []string{"", "wrong"} {
+		s := (&glances{c: SourceConf{URL: srv.URL}, password: pw}).Fetch()[0]
+		if s.Up || !s.Login || !strings.Contains(s.Err, "Press Y") {
+			t.Errorf("password %q: %+v", pw, s)
+		}
+	}
+	if newSecretKey("glances", map[string]string{"glances-1": "x"}, nil) != "glances-2" {
+		t.Error("newSecretKey for Glances")
 	}
 }

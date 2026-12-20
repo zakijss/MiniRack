@@ -50,12 +50,12 @@ func saveSettings(dir string, cfg Settings) error {
 	return atomicfile.Write(filepath.Join(dir, "settings.json"), append(b, '\n'), 0644)
 }
 
-// newSecretKey names the secrets.enc entry for a new Beszel source's
-// password. It must differ from every key in sec and every key a source
-// names: after secrets.enc is reset (a new device key), sources still name
+// newSecretKey names the secrets.enc entry for a new source's password
+// ("beszel-1", "glances-1"). It must differ from every key in sec and
+// every key a source names: after secrets.enc is reset (a new device key), sources still name
 // keys that sec no longer has, and reusing one would overwrite that
 // source's password when it is entered again.
-func newSecretKey(sec map[string]string, sources []SourceConf) string {
+func newSecretKey(typ string, sec map[string]string, sources []SourceConf) string {
 	used := map[string]bool{}
 	for k := range sec {
 		used[k] = true
@@ -64,7 +64,7 @@ func newSecretKey(sec map[string]string, sources []SourceConf) string {
 		used[c.Secret] = true
 	}
 	for n := 1; ; n++ {
-		if k := fmt.Sprintf("beszel-%d", n); !used[k] {
+		if k := fmt.Sprintf("%s-%d", typ, n); !used[k] {
 			return k
 		}
 	}
@@ -94,17 +94,20 @@ func editSource(scr *ui.Screen, input <-chan ui.Event, dir string, cfg *Settings
 	kind := &ui.Field{Label: "Type", Value: typeLabel(c.Type), Options: []string{"Glances", "Beszel", "Vantage"}}
 	name := &ui.Field{Label: "Name", Value: c.Name, Optional: true, Hint: "Empty: use the server's own name"}
 	server := &ui.Field{Label: "Server", Value: c.URL}
-	user := &ui.Field{Label: "Beszel login", Value: c.User, Placeholder: "email",
-		Hint: "A read-only Beszel user is enough."}
+	user := &ui.Field{Value: c.User}
 	pass := &ui.Field{Label: "Password", Secret: true, Hint: "Stored encrypted on this device"}
 	if c.Secret != "" && sec[c.Secret] != "" {
 		pass.Placeholder = "(saved)"
 	}
-	isBeszel := func() bool { t, _ := typeInfo(kind.Value); return t == "beszel" }
-	user.Hidden = func() bool { return !isBeszel() }
+	user.Hidden = func() bool { t, _ := typeInfo(kind.Value); return t == "vantage" }
 	pass.Hidden = user.Hidden
 	refresh := func() {
-		_, port := typeInfo(kind.Value)
+		t, port := typeInfo(kind.Value)
+		// Glances asks for a login only when started with --password
+		user.Label, user.Placeholder, user.Hint, user.Optional = "Beszel login", "email", "A read-only Beszel user is enough.", false
+		if t == "glances" {
+			user.Label, user.Placeholder, user.Hint, user.Optional = "Glances user", "glances", "Only if Glances runs with --password", true
+		}
 		for _, t := range types {
 			if t.label == kind.Value {
 				kind.Hint = t.about
@@ -121,14 +124,14 @@ func editSource(scr *ui.Screen, input <-chan ui.Event, dir string, cfg *Settings
 		t, port := typeInfo(kind.Value)
 		n := SourceConf{Type: t, Name: strings.TrimSpace(name.Value), URL: tnet.NormalizeURL(server.Value, port)}
 		pw := ""
-		if t == "beszel" {
+		if t != "vantage" {
 			n.User = strings.TrimSpace(user.Value)
 			n.Secret = c.Secret
-			if n.Secret == "" {
-				n.Secret = newSecretKey(sec, cfg.Sources)
+			if n.Secret == "" && (t == "beszel" || pass.Value != "") {
+				n.Secret = newSecretKey(t, sec, cfg.Sources)
 			}
 			pw = pass.Value
-			if pw == "" {
+			if pw == "" && n.Secret != "" {
 				pw = sec[n.Secret]
 			}
 		}
@@ -145,7 +148,7 @@ func editSource(scr *ui.Screen, input <-chan ui.Event, dir string, cfg *Settings
 		var fe fetcher
 		switch n.Type {
 		case "glances":
-			fe = &glances{c: n}
+			fe = &glances{c: n, password: pw}
 		case "beszel":
 			if n.User == "" || pw == "" {
 				return loginErr("Enter the Beszel login and password.")
@@ -163,7 +166,7 @@ func editSource(scr *ui.Screen, input <-chan ui.Event, dir string, cfg *Settings
 	}
 	f.Commit = func() error {
 		n, _ := build()
-		if n.Type == "beszel" && pass.Value != "" {
+		if n.Secret != "" && pass.Value != "" {
 			sec[n.Secret] = pass.Value
 			if err := secrets.Save(filepath.Join(dir, "secrets.enc"), sec); err != nil {
 				return err
