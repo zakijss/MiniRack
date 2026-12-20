@@ -360,7 +360,8 @@ func arrange(all []System, cfg Settings) (shown []System, hidden int) {
 }
 
 // statusRank orders machines for the Status sort: the ones that need
-// attention first, then the ones showing an old reading, then the rest.
+// attention first, then the ones showing an old reading, then the ones
+// working hardest (red, then orange: see heat), then the rest.
 func statusRank(x System) int {
 	switch {
 	case x.Login:
@@ -370,7 +371,13 @@ func statusRank(x System) int {
 	case !x.Stale.IsZero():
 		return 2
 	}
-	return 3
+	switch heat(x) {
+	case ui.Bad:
+		return 3
+	case ui.Warn:
+		return 4
+	}
+	return 5
 }
 
 // degrees formats a temperature read in °C, in °F when f is set, with sep

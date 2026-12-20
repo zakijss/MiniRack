@@ -548,6 +548,26 @@ func statsColor(x System) color.RGBA {
 	return ui.Muted
 }
 
+// heat is how hard a machine that is up is working, by the levels its
+// gauges and stats line are coloured with: ui.Bad when its CPU, memory or
+// fullest disk is at 90% or more, or it runs hot or overloaded; ui.Warn
+// from 75%; ui.Text otherwise, and for a machine that is down.
+func heat(x System) color.RGBA {
+	if !x.Up {
+		return ui.Text
+	}
+	h := ui.Text
+	for _, c := range []color.Color{ui.Level(x.CPU), ui.Level(x.Mem), ui.Level(x.Disk), statsColor(x)} {
+		switch c {
+		case ui.Bad:
+			return ui.Bad
+		case ui.Warn:
+			h = ui.Warn
+		}
+	}
+	return h
+}
+
 func statusColor(x System) color.RGBA {
 	if x.Up {
 		return ui.Good
@@ -650,9 +670,15 @@ func cardStats(x System, f bool) string {
 func drawCard(s *ui.Screen, r image.Rectangle, x System, selected, f bool) {
 	if selected {
 		s.PanelTint(r, 18, 0.16)
-		s.Outline(r, 18, 3, ui.Accent)
 	} else {
 		s.Panel(r, 18)
+	}
+	// a machine working hard is tinted orange or red, inside the border
+	if h := heat(x); h != ui.Text {
+		s.RoundRectAlpha(r.Inset(2), 16, h, 0.14)
+	}
+	if selected {
+		s.Outline(r, 18, 3, ui.Accent)
 	}
 	s.Circle(float64(r.Min.X+19), float64(r.Min.Y+25), 5, statusColor(x))
 	name, nf, showTag := cardName(x)

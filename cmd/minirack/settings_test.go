@@ -121,7 +121,7 @@ func TestArrange(t *testing.T) {
 		{Settings{Sort: "cpu"}, []string{"media-server-02", "homeserver", "nas", "backup-box", "laptop", "Vault"}, 0},
 		{Settings{Sort: "memory"}, []string{"media-server-02", "homeserver", "backup-box", "nas", "laptop", "Vault"}, 0},
 		{Settings{Sort: "load"}, []string{"media-server-02", "homeserver", "backup-box", "nas", "laptop", "Vault"}, 0},
-		{Settings{Sort: "status"}, []string{"Vault", "laptop", "backup-box", "homeserver", "media-server-02", "nas"}, 0},
+		{Settings{Sort: "status"}, []string{"Vault", "laptop", "backup-box", "media-server-02", "homeserver", "nas"}, 0},
 		// a refused login stays: it needs fixing in Settings
 		{Settings{HideDown: true}, []string{"homeserver", "media-server-02", "backup-box", "nas", "Vault"}, 1},
 		{Settings{Sort: "cpu", HideDown: true}, []string{"media-server-02", "homeserver", "nas", "backup-box", "Vault"}, 1},
@@ -277,5 +277,28 @@ func TestLastUp(t *testing.T) {
 		if got := lastUp(time.Now().Add(-c.ago)); got != c.want {
 			t.Errorf("%v ago: %q, want %q", c.ago, got, c.want)
 		}
+	}
+}
+
+// A machine's heat is the worst of its gauges (75% orange, 90% red) and
+// its temperature and load; the Status sort puts the hottest first.
+func TestHeat(t *testing.T) {
+	for _, c := range []struct {
+		x    System
+		want any
+	}{
+		{System{Up: true, CPU: 10, Mem: 50, Disk: 60}, ui.Text},
+		{System{Up: true, CPU: 10, Mem: 80, Disk: 60}, ui.Warn},
+		{System{Up: true, CPU: 10, Mem: 80, Disk: 95}, ui.Bad},
+		{System{Up: true, Temp: 92}, ui.Bad},
+		{System{CPU: 99}, ui.Text}, // down: no reading to judge
+	} {
+		if got := heat(c.x); got != c.want {
+			t.Errorf("heat(%+v) = %v", c.x, got)
+		}
+	}
+	all := []System{{Name: "calm", Up: true, CPU: 5}, {Name: "warm", Up: true, Mem: 80}, {Name: "hot", Up: true, Disk: 97}}
+	if got, _ := arrange(all, Settings{Sort: "status"}); !reflect.DeepEqual(names(got), []string{"hot", "warm", "calm"}) {
+		t.Errorf("status order %v", names(got))
 	}
 }
