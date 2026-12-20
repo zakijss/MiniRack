@@ -325,3 +325,45 @@ func TestGlancesProcsAndContainers(t *testing.T) {
 		}
 	}
 }
+
+// A Glances machine's parts are asked at once: eight that take 200 ms
+// each all arrive within a 1 s deadline, and one that never answers is
+// left out when the deadline ends it.
+func TestGlancesParallelDeadline(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/4/quicklook":
+			w.Write([]byte(`{"cpu": 5}`))
+			return
+		case "/api/4/sensors":
+			<-r.Context().Done()
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+		switch r.URL.Path {
+		case "/api/4/mem":
+			w.Write([]byte(`{"total": 100, "used": 40}`))
+		case "/api/4/load":
+			w.Write([]byte(`{"min1": 1, "min5": 2, "min15": 3}`))
+		case "/api/4/fs":
+			w.Write([]byte(`[{"mnt_point": "/", "percent": 61, "size": 10, "used": 6}]`))
+		case "/api/4/system":
+			w.Write([]byte(`{"hostname": "nas"}`))
+		default:
+			w.Write([]byte(`[]`))
+		}
+	}))
+	defer srv.Close()
+	client = srv.Client()
+	old := glancesDeadline
+	glancesDeadline = time.Second
+	defer func() { glancesDeadline = old }()
+	start := time.Now()
+	s := (&glances{c: SourceConf{URL: srv.URL}}).Fetch()[0]
+	if d := time.Since(start); d > 1500*time.Millisecond {
+		t.Errorf("took %v, want about the 1 s deadline", d)
+	}
+	if !s.Up || s.MemTotal != 100 || len(s.Load) != 3 || s.Disk != 61 || s.Name != "nas" || len(s.Sensors) != 0 {
+		t.Errorf("reading: %+v", s)
+	}
+}

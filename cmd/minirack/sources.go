@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -97,12 +98,16 @@ type fetcher interface {
 var client *http.Client
 
 func getJSON(method, u string, body any, hdr map[string]string, out any) error {
+	return getJSONCtx(context.Background(), method, u, body, hdr, out)
+}
+
+func getJSONCtx(ctx context.Context, method, u string, body any, hdr map[string]string, out any) error {
 	var rd io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	req, err := http.NewRequest(method, u, rd)
+	req, err := http.NewRequestWithContext(ctx, method, u, rd)
 	if err != nil {
 		return err
 	}
@@ -164,11 +169,14 @@ type glancesSystem struct {
 	Version  string `json:"os_version"`
 }
 
-func (g *glances) get(path string, out any) error {
+// glancesDeadline is how long reading one Glances machine may take in all.
+var glancesDeadline = 8 * time.Second
+
+func (g *glances) get(ctx context.Context, path string, out any) error {
 	base := strings.TrimRight(g.c.URL, "/")
 	if g.api == "" {
 		for _, v := range []string{"/api/4", "/api/3"} {
-			if err := getJSON("GET", base+v+path, nil, nil, out); err == nil {
+			if err := getJSONCtx(ctx, "GET", base+v+path, nil, nil, out); err == nil {
 				g.api = v
 				return nil
 			} else if he, ok := err.(*httpErr); !ok || he.code != 404 {
@@ -178,10 +186,12 @@ func (g *glances) get(path string, out any) error {
 		//lint:ignore ST1005 shown on screen as a sentence
 		return errors.New("No Glances API at this address. Check that it runs glances -w.")
 	}
-	return getJSON("GET", base+g.api+path, nil, nil, out)
+	return getJSONCtx(ctx, "GET", base+g.api+path, nil, nil, out)
 }
 
 func (g *glances) Fetch() []System {
+	ctx, cancel := context.WithTimeout(context.Background(), glancesDeadline)
+	defer cancel()
 	name := g.c.Name
 	var ql struct {
 		CPU      float64 `json:"cpu"`
@@ -191,7 +201,8 @@ func (g *glances) Fetch() []System {
 		LogCores int     `json:"cpu_log_core"`
 		PhysCore int     `json:"cpu_phys_core"`
 	}
-	if err := g.get("/quicklook", &ql); err != nil {
+	// first on its own: it finds the API version the others use
+	if err := g.get(ctx, "/quicklook", &ql); err != nil {
 		if name == "" {
 			name = g.c.URL
 		}
@@ -199,30 +210,27 @@ func (g *glances) Fetch() []System {
 	}
 	s := System{Name: name, Source: "glances", Up: true, CPU: ql.CPU, Mem: ql.Mem, Swap: ql.Swap,
 		CPUModel: ql.CPUName, Cores: ql.PhysCore, Threads: ql.LogCores, Agent: "Glances"}
+	// The rest is asked all at once; each part is filled in as it answers,
+	// and what hasn't answered by the deadline is left out.
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	ask := func(path string, out any, use func()) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if g.get(ctx, path, out) == nil {
+				mu.Lock()
+				defer mu.Unlock()
+				use()
+			}
+		}()
+	}
 	if g.sys == nil { // doesn't change: ask until it answers once
 		var sys glancesSystem
-		if g.get("/system", &sys) == nil {
-			g.sys = &sys
-		}
-	}
-	if g.sys != nil {
-		s.Host = g.sys.Hostname
-		s.OS = g.sys.Distro
-		if s.OS == "" {
-			s.OS = strings.TrimSpace(g.sys.OS + " " + g.sys.Platform)
-		}
-		s.Kernel = g.sys.Version
-	}
-	if s.Name == "" {
-		s.Name = s.Host
-		if s.Name == "" {
-			s.Name = g.c.URL
-		}
+		ask("/system", &sys, func() { g.sys = &sys })
 	}
 	var mem struct{ Total, Used float64 }
-	if g.get("/mem", &mem) == nil {
-		s.MemUsed, s.MemTotal = mem.Used, mem.Total
-	}
+	ask("/mem", &mem, func() { s.MemUsed, s.MemTotal = mem.Used, mem.Total })
 	var nets []struct {
 		Name    string  `json:"interface_name"`
 		RxRate  float64 `json:"bytes_recv_rate_per_sec"` // API 4
@@ -231,7 +239,7 @@ func (g *glances) Fetch() []System {
 		Tx      float64 `json:"tx"`
 		Elapsed float64 `json:"time_since_update"`
 	}
-	if g.get("/network", &nets) == nil {
+	ask("/network", &nets, func() {
 		for _, n := range nets {
 			if virtualIface(n.Name) {
 				continue
@@ -244,18 +252,14 @@ func (g *glances) Fetch() []System {
 				s.NetTx += n.Tx / n.Elapsed
 			}
 		}
-	}
+	})
 	// Glances keeps its own CPU history: the chart starts full.
 	var hist map[string][][2]any
-	if g.get("/cpu/history/90", &hist) == nil {
-		s.History, s.HistSpan = glancesHistory(hist)
-	}
+	ask("/cpu/history/90", &hist, func() { s.History, s.HistSpan = glancesHistory(hist) })
 	var load struct{ Min1, Min5, Min15 float64 }
-	if g.get("/load", &load) == nil {
-		s.Load = []float64{load.Min1, load.Min5, load.Min15}
-	}
+	ask("/load", &load, func() { s.Load = []float64{load.Min1, load.Min5, load.Min15} })
 	var up any
-	if g.get("/uptime", &up) == nil {
+	ask("/uptime", &up, func() {
 		switch v := up.(type) {
 		case string:
 			s.Uptime = trimUptime(v)
@@ -264,55 +268,55 @@ func (g *glances) Fetch() []System {
 				s.Uptime = trimUptime(t)
 			}
 		}
-	}
+	})
 	var fs []struct {
 		Mnt     string  `json:"mnt_point"`
 		Percent float64 `json:"percent"`
 		Size    float64 `json:"size"`
 		Used    float64 `json:"used"`
 	}
-	if g.get("/fs", &fs) == nil {
+	ask("/fs", &fs, func() {
 		for _, f := range fs {
 			s.Disks = append(s.Disks, Disk{f.Mnt, f.Percent, f.Used, f.Size})
 			if f.Percent > s.Disk {
 				s.Disk = f.Percent
 			}
 		}
-	}
+	})
 	// Glances' own sort: by CPU, or by memory when that runs short.
 	var procs []struct {
 		Name string  `json:"name"`
 		CPU  float64 `json:"cpu_percent"`
 		Mem  float64 `json:"memory_percent"`
 	}
-	if g.get("/processlist/top/5", &procs) == nil {
+	ask("/processlist/top/5", &procs, func() {
 		for _, p := range procs {
 			if p.Name != "" {
 				s.Procs = append(s.Procs, Proc{p.Name, p.CPU, p.Mem})
 			}
 		}
-	}
+	})
 	var boxes []struct {
 		Name   string  `json:"name"`
 		Status string  `json:"status"`
 		CPU    float64 `json:"cpu_percent"`
 		Mem    float64 `json:"memory_usage"`
 	}
-	if g.get("/containers", &boxes) == nil { // API 4 only
+	ask("/containers", &boxes, func() { // API 4 only
 		for _, b := range boxes {
 			if b.Name != "" {
 				s.Boxes = append(s.Boxes, Container{b.Name, b.Status, b.CPU, b.Mem})
 			}
 		}
 		sort.SliceStable(s.Boxes, func(i, j int) bool { return s.Boxes[i].Name < s.Boxes[j].Name })
-	}
+	})
 	var sensors []struct {
 		Label string  `json:"label"`
 		Value float64 `json:"value"`
 		Type  string  `json:"type"`
 		Unit  string  `json:"unit"`
 	}
-	if g.get("/sensors", &sensors) == nil {
+	ask("/sensors", &sensors, func() {
 		for _, x := range sensors {
 			if strings.HasPrefix(x.Type, "temperature") && x.Value > 0 && x.Value < 150 {
 				s.Sensors = append(s.Sensors, Sensor{x.Label, x.Value})
@@ -320,6 +324,21 @@ func (g *glances) Fetch() []System {
 					s.Temp = x.Value
 				}
 			}
+		}
+	})
+	wg.Wait() // the deadline ends every request still open
+	if g.sys != nil {
+		s.Host = g.sys.Hostname
+		s.OS = g.sys.Distro
+		if s.OS == "" {
+			s.OS = strings.TrimSpace(g.sys.OS + " " + g.sys.Platform)
+		}
+		s.Kernel = g.sys.Version
+	}
+	if s.Name == "" {
+		s.Name = s.Host
+		if s.Name == "" {
+			s.Name = g.c.URL
 		}
 	}
 	return []System{s}
