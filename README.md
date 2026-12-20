@@ -10,6 +10,7 @@ Live CPU, memory, disk, temperature, load and uptime for your servers, on a Miyo
 
 - Sources: [Glances](https://github.com/nicolargo/glances) (one machine), a [Beszel](https://beszel.dev) hub (every machine it watches) and [Vantage](https://github.com/zakijss/Vantage).
 - A card per machine, and a detail page with every disk, sensor and service, the busiest processes and containers (Glances), and why a machine is down and when it was last up.
+- A card's disk figure is its fullest disk, leaving out read-only and loop mounts (snaps), which are always full.
 - Temperature and load turn orange from 75 °C or a load of 1 per thread, and red from 90 °C or 2 per thread.
 - Servers on your private network (Tailscale, Headscale, WireGuard or NetBird) through [MiniScale](https://github.com/zakijss/MiniScale), or on your home network directly.
 

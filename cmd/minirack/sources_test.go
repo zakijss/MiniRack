@@ -367,3 +367,27 @@ func TestGlancesParallelDeadline(t *testing.T) {
 		t.Errorf("reading: %+v", s)
 	}
 }
+
+// The disk figure is the fullest disk that can fill up: snaps' squashfs
+// loops and read-only mounts, full by design, don't count.
+func TestGlancesDiskSkipsFixed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/4/quicklook":
+			w.Write([]byte(`{"cpu": 5}`))
+		case "/api/4/fs":
+			w.Write([]byte(`[{"mnt_point": "/", "device_name": "/dev/sda1", "fs_type": "ext4", "options": "rw,relatime", "percent": 42},
+				{"mnt_point": "/snap/core22/1380", "device_name": "/dev/loop0", "fs_type": "squashfs", "options": "ro,nodev", "percent": 100},
+				{"mnt_point": "/mnt/img", "device_name": "/dev/loop3", "fs_type": "ext4", "percent": 99},
+				{"mnt_point": "/media/cd", "device_name": "/dev/sr0", "fs_type": "ext4", "options": "ro", "percent": 97}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	client = srv.Client()
+	s := (&glances{c: SourceConf{URL: srv.URL}}).Fetch()[0]
+	if s.Disk != 42 || len(s.Disks) != 4 {
+		t.Errorf("disk %v from %d disks, want 42 from 4", s.Disk, len(s.Disks))
+	}
+}

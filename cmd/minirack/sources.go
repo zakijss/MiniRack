@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -274,11 +275,14 @@ func (g *glances) Fetch() []System {
 		Percent float64 `json:"percent"`
 		Size    float64 `json:"size"`
 		Used    float64 `json:"used"`
+		Device  string  `json:"device_name"`
+		Type    string  `json:"fs_type"`
+		Options string  `json:"options"` // Glances 4
 	}
 	ask("/fs", &fs, func() {
 		for _, f := range fs {
 			s.Disks = append(s.Disks, Disk{f.Mnt, f.Percent, f.Used, f.Size})
-			if f.Percent > s.Disk {
+			if f.Percent > s.Disk && !fixedFS(f.Device, f.Type, f.Options) {
 				s.Disk = f.Percent
 			}
 		}
@@ -342,6 +346,17 @@ func (g *glances) Fetch() []System {
 		}
 	}
 	return []System{s}
+}
+
+// fixedFS reports a file system nothing is written to, always full by
+// design (a snap's squashfs, a loop-mounted image, a read-only mount): it
+// says nothing about the disk filling up.
+func fixedFS(device, fsType, options string) bool {
+	switch fsType {
+	case "squashfs", "iso9660", "udf", "erofs", "cramfs":
+		return true
+	}
+	return strings.HasPrefix(device, "/dev/loop") || slices.Contains(strings.Split(options, ","), "ro")
 }
 
 // trimUptime turns Glances' "3 days, 4:05:06" (or "4:05:06") into the
