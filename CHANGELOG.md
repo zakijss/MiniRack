@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Usage data, off unless you turn it on: asked once on first run, with a row in Settings to change it. When on, it sends a random install ID, the app's name and version, the device model and Onion version, and which screens you open and for how long. The data passes through Cloudflare; the server keeps the country and not your address. The README's Privacy section says the same.
+- An About screen (Settings) with the release, device, Onion version and free memory.
+- Glances sources can have a user and password; the password is kept in secrets.enc.
+- Cards of machines working hard are tinted orange (75%) or red (90%), and Status lists them first after machines that are down.
+
+### Changed
+
+- A Glances machine's figures are asked for all at once, within 8 seconds in all.
+- The disk figure leaves out read-only and loop mounts, which are always full.
+
 ## [1.3.1] - 2026-12-07
 
 ### Fixed
