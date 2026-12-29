@@ -8,7 +8,7 @@
 
 Live CPU, memory, disk, temperature, load and uptime for your servers, on a Miyoo Mini Plus. Part of [MiniDeck](https://github.com/zakijss/MiniDeck).
 
-- Sources: [Glances](https://github.com/nicolargo/glances) (one machine), a [Beszel](https://beszel.dev) hub (every machine it watches) and [Vantage](https://github.com/zakijss/Vantage).
+- Sources: [Glances](https://github.com/nicolargo/glances) (one machine), a [Beszel](https://beszel.dev) hub (every machine it watches) and Vantage.
 - A card per machine, and a detail page with every disk, sensor and service, the busiest processes and containers (Glances), and why a machine is down and when it was last up.
 - A card's disk figure is its fullest disk, leaving out read-only and loop mounts (snaps), which are always full.
 - Temperature and load turn orange from 75 °C or a load of 1 per thread, and red from 90 °C or 2 per thread. A card is tinted orange when its CPU, memory or disk reaches 75% or its temperature or load turns orange, and red at 90%; the Status order puts these machines first, after the ones that are down.
